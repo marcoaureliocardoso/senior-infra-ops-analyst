@@ -7,6 +7,13 @@ tag. Tagged versions correspond to repository tags.
 
 ### 0.15.0 (unreleased) - declared 2026-09-01
 
+- Added operator-approved CI-only policy-condition capture in report schema5:
+  four strict booleans plus all unsatisfied closed reason codes at the initial
+  attribution gate. Unknown/unobserved state remains null, not invented false.
+  The snapshot survives report serialization, cleanup and stdout without labels,
+  PIDs, timestamps, audit content or hashes. Admission criteria, matching/window
+  semantics and Nori versions are unchanged; hosted attribution remains pending.
+
 - Fixed the CI audit command's unsupported journalctl --kernel option by using
   the documented --dmesg kernel filter. Added a closed audit-worker failure
   envelope and schema4 diagnostics preserving internal phase, finite error,

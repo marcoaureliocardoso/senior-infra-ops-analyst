@@ -1,6 +1,42 @@
 <!-- cspell:ignore Bxll Cpmw yufz NoNewPrivs -->
 # Validation Notes
 
+## Closed initial policy-condition capture - 2026-10-28
+
+At `6d36ed1ba94a467bd0448aa3c7a79cfa9e457034`, CI40783474576 reached
+POLICY_SNAPSHOT and blocked with CI_NAMESPACE_UNPROVEN/workerFailure null;
+cleanup, six other CI jobs and Security40783474562 passed. The prior audit
+command failure was no longer present. The exported result lacked predicate
+values, and the run artifact count was0. A pure sixteen-case truth table proved
+that fifteen different negative combinations produce that identical projection.
+The operator approved capturing the four booleans and every failed condition,
+without another CI. The bounded implementation uses schema5 and ADR-011's closed
+policyConditions contract. No policy criterion or journal matching/window rule
+was changed. This capture describes initial observed state, not later policy
+revalidation or complete process-label coverage. Nori versions remain unchanged.
+
+RED reproduced absent capture for all16 combinations, malformed evidence being
+silently aggregated, closed report rejection and missing schema5 persistence.
+GREEN at this checkpoint: bootstrap40/wiring21/worker14. Controls cover all16
+combinations, six invalid invariant classes, supported baseline without invented
+observations, positive gate and later failure, successful prepare, both cleanup
+outcomes, strict booleans, exact field sets and complete canonical reasons.
+No raw labels, runtime identity, private directory or audit content entered the
+new projection. Existing policy admission remains unchanged for valid evidence;
+malformed capture invariants receive CI_POLICY_EVIDENCE_REJECTED, still blocked.
+Affected GREEN suites: image23/runtime7/bootstrap40/proof6/wiring21/worker14/
+workflow25 (136 total). Markdown/cspell/content/schema7/architecture13 and diff
+whitespace checks passed. One fresh independent read-only engineering review
+of all seven changed files found no Critical/Important/Minor issues and
+independently passed the six focused capture/persistence tests and diff checking.
+No review-driven fix pass or second review was needed. Its exclusions are global
+enforcement/complete label coverage, hosted/privileged/native/provider/browser
+behavior, pre-existing report authenticity/state hardening, earlier branch
+changes and whole-PR readiness. These remain separate, not qualified here.
+The new immutable full gate remains pending at this checkpoint.
+No push, new CI, native/root/journal/provider/browser
+execution, merge, release or definitive TODO completion occurred.
+
 ## Audit CLI defect and closed worker failure boundary - 2026-10-28
 
 The operator approved preserving internal phase, finite code and numeric

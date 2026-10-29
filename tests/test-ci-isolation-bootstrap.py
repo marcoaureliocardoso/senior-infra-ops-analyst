@@ -2,6 +2,7 @@
 from dataclasses import replace
 import hashlib
 import importlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -516,6 +517,64 @@ class NamespaceEvidenceTests(unittest.TestCase):
                 self.assertIs(evidence.correlated, matched)
                 self.assertEqual(evidence.executable_identity, 'd' * 64)
                 self.assertEqual(evidence.time_window, (1.0, 3.0))
+
+
+class PolicyConditionTests(unittest.TestCase):
+    def fixture(self, matched=True, enabled=True, restricted=True, foreign=False):
+        import ci_isolation_bootstrap as bootstrap
+        runtime = SimpleNamespace(receipt=SimpleNamespace(binary_sha256='d'*64))
+        executor = SimpleNamespace(stage='EXECUTOR_INIT', primary_failure=None)
+        executor.namespace_probe = lambda *args: False
+        evidence = bootstrap.DenialEvidence('d'*64, (1.0, 2.0), 'unprivileged_userns', 'net_admin', matched)
+        snapshot = bootstrap.PolicySnapshot(enabled, int(restricted), ('synthetic-foreign',) if foreign else ())
+        def audit(*args): executor.stage = 'POLICY_AUDIT'; return evidence
+        def policy(*args): executor.stage = 'POLICY_SNAPSHOT'; return snapshot
+        executor.denial_evidence, executor.snapshot_policy = audit, policy
+        return bootstrap, runtime, executor, evidence, snapshot
+
+    def test_all_sixteen_gate_combinations_capture_every_failed_condition(self):
+        for matched, enabled, restricted, foreign in itertools.product((False, True), repeat=4):
+            with self.subTest(values=(matched, enabled, restricted, foreign)):
+                bootstrap, runtime, executor, _, _ = self.fixture(matched, enabled, restricted, foreign)
+                with patch.object(bootstrap, 'verify_installed_runtime'):
+                    result = bootstrap.diagnose_namespace(runtime, executor=executor, deadline=time.monotonic()+5)
+                reasons = []
+                if not matched: reasons.append('AUDIT_NOT_MATCHED')
+                if not enabled: reasons.append('APPARMOR_NOT_ENABLED')
+                if not restricted: reasons.append('RESTRICTION_NOT_ENABLED')
+                if foreign: reasons.append('FOREIGN_ATTACHMENT_OBSERVED')
+                self.assertEqual(result.status, 'BLOCKED' if reasons else 'POLICY_NEEDED')
+                expected = dict(auditMatched=matched, apparmorEnabled=enabled, restrictionEnabled=restricted,
+                                foreignAttachmentObserved=foreign, failedConditions=reasons)
+                self.assertEqual(getattr(result, 'policy_conditions', None), expected)
+                self.assertNotIn('synthetic-foreign', json.dumps(expected))
+
+    def test_supported_baseline_does_not_invent_policy_observations(self):
+        bootstrap, runtime, executor, _, _ = self.fixture()
+        executor.namespace_probe = lambda *args: True
+        executor.denial_evidence = lambda *args: self.fail('supported baseline must not acquire audit evidence')
+        with patch.object(bootstrap, 'verify_installed_runtime'):
+            result = bootstrap.diagnose_namespace(runtime, executor=executor, deadline=time.monotonic()+5)
+        self.assertEqual(result.status, 'SUPPORTED')
+        self.assertIsNone(getattr(result, 'policy_conditions', None))
+
+    def test_invalid_evidence_does_not_become_four_plausible_booleans(self):
+        for mutation in ('identity', 'profile', 'window', 'boolean', 'restriction', 'attachments'):
+            with self.subTest(mutation=mutation):
+                bootstrap, runtime, executor, evidence, snapshot = self.fixture()
+                if mutation == 'identity': evidence = replace(evidence, executable_identity='foreign')
+                if mutation == 'profile': evidence = replace(evidence, profile='foreign')
+                if mutation == 'window': evidence = replace(evidence, time_window=(2.0, 1.0))
+                if mutation == 'boolean': evidence = replace(evidence, correlated=1)
+                if mutation == 'restriction': snapshot = replace(snapshot, restriction=True)
+                if mutation == 'attachments': snapshot = replace(snapshot, attachments=['foreign'])
+                executor.denial_evidence = lambda *args: evidence
+                executor.snapshot_policy = lambda *args: snapshot
+                with patch.object(bootstrap, 'verify_installed_runtime'):
+                    result = bootstrap.diagnose_namespace(runtime, executor=executor, deadline=time.monotonic()+5)
+                self.assertEqual(result.status, 'BLOCKED')
+                self.assertIsNone(getattr(result, 'policy_conditions', None))
+                self.assertEqual((executor.primary_failure or {}).get('error'), 'CI_POLICY_EVIDENCE_REJECTED')
 
 
 class PolicyFixtureExecutor(FixtureExecutor):

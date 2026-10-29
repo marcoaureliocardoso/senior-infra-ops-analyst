@@ -50,7 +50,7 @@ syntax, reversed order, extra lists or invalid names reject. Positional parsing
 consumes the whole line without repeated suffix copies. These intermediate
 simulation annotations never become selected actions or authority and waive
 none of the command-success, complete-Conf/version/count, protected-package,
-service, hold, reboot, frozen-proposal or postcondition checks. Schema4 still
+service, hold, reboot, frozen-proposal or postcondition checks. Schema5 still
 reports the first unknown suffix without its content.
 
 The runner builds the exact verified Bubblewrap archive without dependency
@@ -104,7 +104,7 @@ receipts and nonce/inode ownership bind lifecycle stages. Raw command/audit
 streams are not exported or uploaded. Always-run cleanup removes only owned
 policy names/files, the private runtime/cache and the owned build workspace.
 Failed cleanup is a failed job, not qualified isolation.
-The schema4 aggregate includes finite diagnostic phase, stage, error and cleanup
+The schema5 aggregate includes finite diagnostic phase, stage, error and cleanup
 codes. A primary failure is latched before internal or always-run cleanup can
 replace the current stage; later cleanup cannot erase it. Only this validated
 projection enters stdout, including on prepare failure. Arbitrary
@@ -116,7 +116,7 @@ exact keys kind, line and length. Kind is a closed structural enum; line is
 one-based including blank lines (1..4096); character length excludes newline
 (1..524288). Only APT_SIMULATION_UNRECOGNIZED can carry this detail. No line,
 package identity or received-content hash is preserved, and no new form is
-accepted. Old schema2/schema3 reports are rejected rather than silently extended.
+accepted. Old schema2/schema3/schema4 reports are rejected rather than silently extended.
 Nullable workerFailure has exactly phase, error, workerReturnCode and
 commandReturnCode. Phases/errors are closed enums; numeric results are exact
 integers from -128 through255 or null when not observed. Worker and nested
@@ -132,6 +132,23 @@ replace a prior audit failure. A null return code proves no exit observation,
 not successful reaping; top-level runtime/cache cleanup is a separate result.
 No command arguments, stream,
 exception text, PID, timestamp, path or received-content hash enters this detail.
+Nullable policyConditions captures the initial attribution evaluation, not later
+arm/verify/cleanup state. It has four exact booleans: auditMatched,
+apparmorEnabled, restrictionEnabled and foreignAttachmentObserved, plus
+failedConditions. That ordered list contains every unsatisfied condition using
+AUDIT_NOT_MATCHED, APPARMOR_NOT_ENABLED, RESTRICTION_NOT_ENABLED and
+FOREIGN_ATTACHMENT_OBSERVED, in that order. Unknown/extra fields, non-booleans,
+missing/duplicate/reordered/foreign reasons or contradictions reject. A negative
+capture cannot accompany a successful diagnostic. Null means evaluation did not
+produce valid observations; supported baseline and pre-evaluation failures do not
+invent four false values. Evidence/type/identity/window invariants must pass
+before capture; malformed evidence remains blocked without fabricated booleans.
+Module enabled status is not independent proof of global enforce mode. A false
+foreignAttachmentObserved means no foreign label was observed, not complete
+label coverage. No label, PID, timestamp, path, audit text or received hash enters
+this capture. The original policy_is_needed predicate remains authoritative and
+unchanged; this metadata cannot authorize an intervention. Normal negative
+decisions and later errors preserve the initial capture through cleanup/stdout.
 The shared report path is explicitly bound in each lifecycle step's environment,
 where GitHub makes runner context available; no job-level runtime expression or
 successful earlier initialization is required by cleanup. The wiring contract

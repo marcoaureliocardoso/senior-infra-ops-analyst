@@ -97,6 +97,105 @@ def check_workflows(root=ROOT):
 
 
 class WiringTests(unittest.TestCase):
+    def test_successful_prepare_distinguishes_observed_conditions_from_unneeded_capture(self):
+        import ci_isolation_bootstrap as bootstrap
+        for supported in (False, True):
+            with self.subTest(supported=supported), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory); report = root/'report.json'; output = io.StringIO()
+                runtime = SimpleNamespace(receipt=SimpleNamespace(binary_sha256='d'*64))
+                executor = SimpleNamespace(stage='EXECUTOR_INIT', primary_failure=None, spec=object(),
+                    upgrade_decision=SimpleNamespace(status='UP_TO_DATE', package_count=0))
+                executor.namespace_probe = lambda *args: supported
+                executor.denial_evidence = lambda *args: bootstrap.DenialEvidence(
+                    'd'*64, (1.0, 2.0), 'unprivileged_userns', 'net_admin', True)
+                executor.snapshot_policy = lambda *args: bootstrap.PolicySnapshot(True, 1, ())
+                with patch.dict(os.environ, {'GITHUB_RUN_ID': '1', 'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_SHA': 'a'*40}), \
+                        patch.object(bootstrap, '_hosted_environment', return_value=root), \
+                        patch.object(bootstrap, '_executor', return_value=executor), \
+                        patch.object(bootstrap, 'provision_runtime', return_value=runtime), \
+                        patch.object(bootstrap, 'verify_installed_runtime'), \
+                        patch.object(bootstrap, 'arm_policy'), patch.object(bootstrap, '_publish_github_path'), \
+                        contextlib.redirect_stdout(output):
+                    self.assertEqual(bootstrap.main(['--prepare', '--manifest', 'tests/ci-runtime-lock.json',
+                                                     '--report', str(report)]), 0)
+                    record = bootstrap._read_report(report)
+                expected = None if supported else dict(auditMatched=True, apparmorEnabled=True,
+                    restrictionEnabled=True, foreignAttachmentObserved=False, failedConditions=[])
+                projection = json.loads(output.getvalue().splitlines()[0].removeprefix('CI_BOOTSTRAP_DIAGNOSTICS '))
+                self.assertEqual(record['state'], 'PREPARED')
+                self.assertIs(record['policy'], not supported)
+                for diag in (record['diagnostics'], projection):
+                    self.assertEqual(diag['error'], 'NONE')
+                    self.assertEqual(diag.get('policyConditions'), expected)
+
+    def test_policy_conditions_survive_prepare_cleanup_and_stdout(self):
+        import ci_isolation_bootstrap as bootstrap
+        for matched, enabled, restricted, foreign, reasons in (
+            (False, False, False, True, ['AUDIT_NOT_MATCHED', 'APPARMOR_NOT_ENABLED',
+                                       'RESTRICTION_NOT_ENABLED', 'FOREIGN_ATTACHMENT_OBSERVED']),
+            (False, True, True, False, ['AUDIT_NOT_MATCHED']),
+            (True, False, True, False, ['APPARMOR_NOT_ENABLED']),
+            (True, True, False, False, ['RESTRICTION_NOT_ENABLED']),
+            (True, True, True, True, ['FOREIGN_ATTACHMENT_OBSERVED']),
+            (True, True, True, False, []),
+        ):
+            for cleaned in (False, True):
+                with self.subTest(reasons=reasons, cleaned=cleaned), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory); report = root/'report.json'; output = io.StringIO()
+                    executor = SimpleNamespace(stage='EXECUTOR_INIT', primary_failure=None, spec=object())
+                    runtime = SimpleNamespace(receipt=SimpleNamespace(binary_sha256='d'*64))
+                    evidence = bootstrap.DenialEvidence('d'*64, (1.0, 2.0), 'unprivileged_userns', 'net_admin', matched)
+                    snapshot = bootstrap.PolicySnapshot(enabled, int(restricted), ('synthetic-foreign-label',) if foreign else ())
+                    executor.namespace_probe = lambda *args: False
+                    executor.denial_evidence = lambda *args: evidence
+                    def policy(*args): executor.stage = 'POLICY_SNAPSHOT'; return snapshot
+                    executor.snapshot_policy = policy
+                    def cleanup(*args, **kwargs): executor.stage = 'CLEANUP_CACHE'; return cleaned
+                    with patch.dict(os.environ, {'GITHUB_RUN_ID': '1', 'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_SHA': 'a'*40}), \
+                            patch.object(bootstrap, '_hosted_environment', return_value=root), \
+                            patch.object(bootstrap, '_executor', return_value=executor), \
+                            patch.object(bootstrap, 'provision_runtime', return_value=runtime), \
+                            patch.object(bootstrap, 'verify_installed_runtime'), \
+                            patch.object(bootstrap, 'arm_policy', side_effect=ValueError('CI_COMMAND_FAILED')), \
+                            patch.object(bootstrap, '_cleanup', side_effect=cleanup), contextlib.redirect_stdout(output):
+                        self.assertEqual(bootstrap.main(['--prepare', '--manifest', 'tests/ci-runtime-lock.json',
+                                                         '--report', str(report)]), 1)
+                        if cleaned: bootstrap.cleanup_cli(report, root)
+                        else:
+                            with self.assertRaises(ValueError): bootstrap.cleanup_cli(report, root)
+                        record = bootstrap._read_report(report)
+                    projection = json.loads(output.getvalue().splitlines()[0].removeprefix('CI_BOOTSTRAP_DIAGNOSTICS '))
+                    expected = dict(auditMatched=matched, apparmorEnabled=enabled, restrictionEnabled=restricted,
+                                    foreignAttachmentObserved=foreign, failedConditions=reasons)
+                    self.assertEqual(record['schemaVersion'], 5)
+                    for diag in (record['diagnostics'], projection):
+                        self.assertEqual(diag.get('policyConditions'), expected)
+                        self.assertEqual(diag['error'], 'CI_NAMESPACE_UNPROVEN' if reasons else 'CI_COMMAND_FAILED')
+                        self.assertEqual(diag['cleanup'], 'PASSED' if cleaned else 'FAILED')
+                    for forbidden in ('synthetic-foreign-label', directory, 'd'*64):
+                        self.assertNotIn(forbidden, output.getvalue() + report.read_text())
+
+    def test_policy_capture_requires_exact_booleans_and_complete_canonical_reasons(self):
+        from ci_diagnostics import empty_diagnostics, validate_diagnostics
+        capture = dict(auditMatched=False, apparmorEnabled=False, restrictionEnabled=False,
+                       foreignAttachmentObserved=True, failedConditions=['AUDIT_NOT_MATCHED',
+                       'APPARMOR_NOT_ENABLED', 'RESTRICTION_NOT_ENABLED', 'FOREIGN_ATTACHMENT_OBSERVED'])
+        record = {**empty_diagnostics(), 'phase': 'PREPARE', 'stage': 'POLICY_SNAPSHOT',
+                  'error': 'CI_NAMESPACE_UNPROVEN', 'policyConditions': capture}
+        try: valid = validate_diagnostics(record)
+        except ValueError: valid = None
+        self.assertEqual(valid, record)
+        for changed in ({**capture, 'auditMatched': 0}, {**capture, 'apparmorEnabled': None},
+                        {**capture, 'restrictionEnabled': 'private'}, {**capture, 'text': 'private'},
+                        {**capture, 'failedConditions': ['AUDIT_NOT_MATCHED']},
+                        {**capture, 'failedConditions': capture['failedConditions'][::-1]},
+                        {**capture, 'failedConditions': capture['failedConditions'] + ['AUDIT_NOT_MATCHED']},
+                        {**capture, 'failedConditions': ['private']}):
+            with self.subTest(keys=sorted(changed)), self.assertRaises(ValueError):
+                validate_diagnostics({**record, 'policyConditions': changed})
+        with self.assertRaises(ValueError):
+            validate_diagnostics({**empty_diagnostics(), 'policyConditions': capture})
+
     def test_namespace_audit_failure_survives_prepare_cleanup_report_and_stdout(self):
         import ci_isolation_bootstrap as bootstrap
         cases = ((ValueError('CI_COMMAND_FAILED'), 'CI_COMMAND_FAILED'),
@@ -165,7 +264,7 @@ class WiringTests(unittest.TestCase):
                                                  '--report', str(report)]), 1)
                 bootstrap.cleanup_cli(report, root)
                 record = bootstrap._read_report(report)
-            self.assertEqual(record['schemaVersion'], 4)
+            self.assertEqual(record['schemaVersion'], 5)
             projection = json.loads(output.getvalue().splitlines()[0].removeprefix('CI_BOOTSTRAP_DIAGNOSTICS '))
             for diag in (record['diagnostics'], projection):
                 self.assertEqual(diag['aptRejection'], dict(kind='NOTICE', line=2, length=7))
@@ -311,11 +410,11 @@ class WiringTests(unittest.TestCase):
                 self.assertEqual(len(lines), 2)
                 self.assertEqual(lines[-1], 'CI_BOOTSTRAP_BLOCKED')
                 data = json.loads(lines[0].removeprefix('CI_BOOTSTRAP_DIAGNOSTICS '))
-                self.assertEqual(set(data), {'phase', 'stage', 'error', 'cleanup', 'cleanupStage', 'cleanupError', 'aptRejection', 'workerFailure'})
+                self.assertEqual(set(data), {'phase', 'stage', 'error', 'cleanup', 'cleanupStage', 'cleanupError', 'aptRejection', 'workerFailure', 'policyConditions'})
                 self.assertIsNone(data['aptRejection'])
                 self.assertEqual((data['stage'], data['error']), ('PACKAGE_REFRESH', 'CI_COMMAND_FAILED'))
                 record = json.loads(report.read_text())
-                for old in (1, 2, 3):
+                for old in (1, 2, 3, 4):
                     record['schemaVersion'] = old
                     report.write_text(json.dumps(record))
                     with self.assertRaisesRegex(ValueError, 'CI_REPORT_INVALID'): bootstrap._read_report(report)

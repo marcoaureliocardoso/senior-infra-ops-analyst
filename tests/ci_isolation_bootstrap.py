@@ -13,7 +13,8 @@ import sys
 import tempfile
 import time
 from ci_diagnostics import (diagnostic_summary, empty_diagnostics, record_cleanup,
-                            record_failure, remember_failure, validate_diagnostics)
+                            record_failure, remember_failure, validate_diagnostics,
+                            failed_policy_conditions, validate_policy_conditions)
 
 from ci_isolation_runtime import (
     BuildReceipt, OwnedRuntime, RuntimeSpec, _read_binary,
@@ -92,6 +93,28 @@ class DiagnosticResult:
     status: str
     reason: str
     evidence: DenialEvidence | None = None
+    policy_conditions: dict | None = None
+
+
+def capture_policy_conditions(runtime, snapshot, evidence):
+    # Unknown or malformed evidence must not become plausible boolean telemetry.
+    if (type(snapshot) is not PolicySnapshot or type(evidence) is not DenialEvidence
+            or type(snapshot.enforcing) is not bool or type(snapshot.restriction) is not int
+            or snapshot.restriction not in (0, 1) or type(snapshot.attachments) is not tuple
+            or any(type(label) is not str for label in snapshot.attachments)
+            or type(evidence.correlated) is not bool or type(evidence.executable_identity) is not str
+            or not evidence.executable_identity or evidence.executable_identity != runtime.receipt.binary_sha256
+            or type(evidence.time_window) is not tuple or len(evidence.time_window) != 2
+            or not all(type(value) in (float, int) and math.isfinite(value) for value in evidence.time_window)
+            or not 0 <= evidence.time_window[0] < evidence.time_window[1]
+            or evidence.time_window[1] - evidence.time_window[0] > 120
+            or evidence.profile != 'unprivileged_userns' or evidence.capability != 'net_admin'):
+        raise ValueError('CI_POLICY_EVIDENCE_REJECTED')
+    value = dict(auditMatched=evidence.correlated, apparmorEnabled=snapshot.enforcing,
+                 restrictionEnabled=snapshot.restriction == 1,
+                 foreignAttachmentObserved=bool(snapshot.attachments))
+    value['failedConditions'] = failed_policy_conditions(value)
+    return validate_policy_conditions(value)
 
 
 def policy_is_needed(snapshot: PolicySnapshot, evidence: DenialEvidence) -> bool:
@@ -182,6 +205,7 @@ def policy_for_runtime(runtime, template):
 
 def diagnose_namespace(runtime, *, executor, deadline):
     deadline = min(deadline, time.monotonic() + 120)
+    conditions = None
     try:
         require_deadline(deadline)
         verify_installed_runtime(runtime)
@@ -190,12 +214,13 @@ def diagnose_namespace(runtime, *, executor, deadline):
         executor.namespace_probe(runtime, "minimal", min(deadline, time.monotonic() + 15))
         evidence = executor.denial_evidence(runtime, deadline)
         snapshot = executor.snapshot_policy(runtime, deadline)
+        conditions = capture_policy_conditions(runtime, snapshot, evidence)
         if (evidence.executable_identity == runtime.receipt.binary_sha256
                 and policy_is_needed(snapshot, evidence)):
-            return DiagnosticResult("POLICY_NEEDED", "MATCHING_APPARMOR_DENIAL", evidence)
+            return DiagnosticResult("POLICY_NEEDED", "MATCHING_APPARMOR_DENIAL", evidence, conditions)
     except (OSError, ValueError) as error:
         remember_failure(executor, 'PREPARE', error)
-    return DiagnosticResult("BLOCKED", "NAMESPACE_ATTRIBUTION_UNPROVEN")
+    return DiagnosticResult("BLOCKED", "NAMESPACE_ATTRIBUTION_UNPROVEN", policy_conditions=conditions)
 
 
 def arm_policy(runtime, evidence, *, executor, deadline):
@@ -297,7 +322,7 @@ def _read_report(path):
         record = json.loads(os.read(fd, 4097))
     finally:
         os.close(fd)
-    if (type(record) is not dict or set(record) != _REPORT_KEYS or record["schemaVersion"] != 4
+    if (type(record) is not dict or set(record) != _REPORT_KEYS or record["schemaVersion"] != 5
             or record["manifestSha256"] != MANIFEST_SHA256
             or type(record["nonce"]) is not str or not re.fullmatch(r"[0-9a-f]{32}", record["nonce"])
             or record["state"] not in _STATES or record["reason"] not in _REASONS
@@ -409,7 +434,7 @@ def prepare_cli(report_path, runner_temp):
     workspace = runner_temp / ("senior-infra-ci-" + nonce)
     workspace.mkdir(mode=0o700)
     info = workspace.stat()
-    record = {"schemaVersion": 4, "manifestSha256": MANIFEST_SHA256, "nonce": nonce,
+    record = {"schemaVersion": 5, "manifestSha256": MANIFEST_SHA256, "nonce": nonce,
               "workspaceIdentity": [info.st_dev, info.st_ino], "state": "PREPARING", "reason": "PREPARING",
               "runId": os.environ["GITHUB_RUN_ID"], "runAttempt": os.environ["GITHUB_RUN_ATTEMPT"],
               "githubSha": os.environ["GITHUB_SHA"], "binarySha256": "", "upgradeStatus": None,
@@ -426,6 +451,7 @@ def prepare_cli(report_path, runner_temp):
         deadline = time.monotonic() + 600
         runtime = provision_runtime(executor.spec, executor=executor, deadline=deadline)
         diagnostic = diagnose_namespace(runtime, executor=executor, deadline=deadline)
+        record['diagnostics']['policyConditions'] = diagnostic.policy_conditions
         if diagnostic.status == "POLICY_NEEDED":
             arm_policy(runtime, diagnostic.evidence, executor=executor, deadline=deadline)
             record["policy"] = True

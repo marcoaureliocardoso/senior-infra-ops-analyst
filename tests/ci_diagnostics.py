@@ -28,14 +28,36 @@ PACKAGE_OWNERSHIP_UNPROVEN PACKAGE_CACHE_UNSAFE PACKAGE_CACHE_TOO_LARGE
 PACKAGE_ARCHIVE_UNPROVEN PACKAGE_ARCHIVE_UNAVAILABLE PACKAGE_CACHE_CHANGED
 PACKAGE_POSTCONDITION_FAILED RUNTIME_SPEC_INVALID RUNTIME_PREFIX_COLLISION
 RUNTIME_ARCHITECTURE_UNSUPPORTED RUNTIME_BINARY_CHANGED'''.split())
-KEYS = frozenset({'phase', 'stage', 'error', 'cleanup', 'cleanupStage', 'cleanupError', 'aptRejection', 'workerFailure'})
+KEYS = frozenset({'phase', 'stage', 'error', 'cleanup', 'cleanupStage', 'cleanupError', 'aptRejection', 'workerFailure', 'policyConditions'})
+POLICY_CHECKS = (
+    ('auditMatched', False, 'AUDIT_NOT_MATCHED'),
+    ('apparmorEnabled', False, 'APPARMOR_NOT_ENABLED'),
+    ('restrictionEnabled', False, 'RESTRICTION_NOT_ENABLED'),
+    ('foreignAttachmentObserved', True, 'FOREIGN_ATTACHMENT_OBSERVED'),
+)
 APT_LINE_KINDS = frozenset('''INST_SUFFIX CONF_SUFFIX REMV_SUFFIX INST_OTHER CONF_OTHER
 REMV_OTHER SUMMARY_VARIANT NOTICE WARNING HELD_CHANGE_HEADER HEADER OTHER'''.split())
 
 
 def empty_diagnostics():
     return dict(phase='NONE', stage='NONE', error='NONE', cleanup='NOT_ATTEMPTED',
-                cleanupStage='NONE', cleanupError='NONE', aptRejection=None, workerFailure=None)
+                cleanupStage='NONE', cleanupError='NONE', aptRejection=None, workerFailure=None, policyConditions=None)
+
+
+def failed_policy_conditions(value):
+    return [code for key, failed_value, code in POLICY_CHECKS if value[key] is failed_value]
+
+
+def validate_policy_conditions(value):
+    if value is None: return None
+    keys = {key for key, _, _ in POLICY_CHECKS}
+    if (type(value) is not dict or set(value) != keys | {'failedConditions'}
+            or any(type(value[key]) is not bool for key in keys)
+            or type(value['failedConditions']) is not list or len(value['failedConditions']) > 4
+            or any(type(code) is not str for code in value['failedConditions'])
+            or value['failedConditions'] != failed_policy_conditions(value)):
+        raise ValueError('CI_DIAGNOSTICS_INVALID')
+    return value
 
 
 def validate_apt_rejection(value):
@@ -50,7 +72,7 @@ def validate_apt_rejection(value):
 
 def validate_diagnostics(value):
     if (type(value) is not dict or set(value) != KEYS
-            or any(type(value[key]) is not str for key in KEYS - {'aptRejection', 'workerFailure'})):
+            or any(type(value[key]) is not str for key in KEYS - {'aptRejection', 'workerFailure', 'policyConditions'})):
         raise ValueError('CI_DIAGNOSTICS_INVALID')
     if (value['phase'] not in PHASES or value['stage'] not in STAGES or value['error'] not in ERRORS
             or value['cleanupStage'] not in STAGES or value['cleanupError'] not in ERRORS
@@ -64,6 +86,9 @@ def validate_diagnostics(value):
         validate_failure(value['workerFailure'])
         if value['error'] != 'CI_ROOT_WORKER_FAILED': raise ValueError('CI_DIAGNOSTICS_INVALID')
     elif value['error'] == 'CI_ROOT_WORKER_FAILED':
+        raise ValueError('CI_DIAGNOSTICS_INVALID')
+    conditions = validate_policy_conditions(value['policyConditions'])
+    if conditions is not None and conditions['failedConditions'] and value['error'] == 'NONE':
         raise ValueError('CI_DIAGNOSTICS_INVALID')
     return value
 
