@@ -33,9 +33,26 @@ No review-driven fix pass or second review was needed. Its exclusions are global
 enforcement/complete label coverage, hosted/privileged/native/provider/browser
 behavior, pre-existing report authenticity/state hardening, earlier branch
 changes and whole-PR readiness. These remain separate, not qualified here.
-The new immutable full gate remains pending at this checkpoint.
+The new immutable full gate was pending at that checkpoint.
 No push, new CI, native/root/journal/provider/browser
 execution, merge, release or definitive TODO completion occurred.
+
+The single immutable gate at `2fc49383e3f334c2e0b778ec13495beaa2dfe822`
+completed on October28; its retained receipt and exclusive Windows copy were
+rechecked on November3 without repeating execution. It passed in1498.348
+seconds, exit0, without timeout. All622 canonical files matched the archive
+before execution and remained unchanged; disposableRootAbsent was true.
+Archive SHA-256 before/after:
+`39eaa15607598842c6f605586d49f22d58a8bfe9f61c617e6b3d2a59189837db`.
+The synchronized receipt and its identical-byte Windows copy both hashed to
+`aad3e8caf5c1ec92ba11e1cf5553383fe3bbcfc769e3e01c1f4ddfbcba190551`.
+The log reached `package validation passed`; guard mutations passed88/88.
+Existing explicit exclusions remained: Python batches3/1/1/1, one Node browser
+opt-in case, and the .ps1 syntax check because Linux had no PowerShell.
+This following evidence-only documentation commit is distinct from tested source.
+The hosted predicate values remain unknown until a separately authorized CI.
+No new gate, push, hosted CI, real privileged/journal/provider/browser/native
+attempt, merge, release or definitive TODO completion is implied.
 
 ## Audit CLI defect and closed worker failure boundary - 2026-10-28
 
