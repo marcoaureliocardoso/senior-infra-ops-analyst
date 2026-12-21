@@ -86,7 +86,7 @@ Use these official references when updating or validating this skillset. Prefer 
 - AWS Well-Architected Framework: https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html
 - AWS Well-Architected Reliability Pillar: https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html
 - AWS Well-Architected Change Management: https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/change-management.html
-- AWS Well-Architected Failure Management: https://docs.aws.amazon.com/wellarchitected/latest/framework/rel-failmgmt.html
+- AWS Well-Architected Failure Management: https://docs.aws.amazon.com/wellarchitected/latest/framework/reliability.html
 - AWS CLI Command Reference: https://docs.aws.amazon.com/cli/latest/reference/
 - EC2 describe-instances: https://docs.aws.amazon.com/cli/latest/reference/ec2/describe-instances.html
 - EC2 describe-instance-status: https://docs.aws.amazon.com/cli/latest/reference/ec2/describe-instance-status.html
